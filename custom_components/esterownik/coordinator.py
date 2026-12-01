@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -16,10 +17,16 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import EsterownikClient
 from .catalog import EntitySpec
 from .const import DEFAULT_SCAN_INTERVAL, DOMAIN, MAIN_VID
-from .errors import AuthError, EsterownikError, WriteError
+from .errors import AuthError, ConnectionFailed, EsterownikError, WriteError
 from .models import ControllerInfo, Dictionary, Snapshot
 
 _LOGGER = logging.getLogger(__name__)
+
+# Sterownik potrafi urwać odpowiedź w połowie (ContentLengthError, reset połączenia).
+# Taki odczyt ponawiamy po chwili, a encje oznaczamy jako niedostępne dopiero
+# po kilku kolejnych nieudanych cyklach odświeżania.
+RETRY_DELAY = 2
+MAX_TOLERATED_FAILURES = 2
 
 type EsterownikConfigEntry = ConfigEntry[EsterownikCoordinator]
 
@@ -41,6 +48,7 @@ class EsterownikCoordinator(DataUpdateCoordinator[Snapshot]):
             name=DOMAIN,
             update_interval=timedelta(seconds=int(interval)),
         )
+        self._failures = 0
         self.client = EsterownikClient(
             async_get_clientsession(hass),
             entry.data[CONF_HOST],
@@ -60,11 +68,34 @@ class EsterownikCoordinator(DataUpdateCoordinator[Snapshot]):
 
     async def _async_update_data(self) -> Snapshot:
         try:
-            return await self.client.async_get_snapshot()
+            snapshot = await self._async_read_snapshot()
         except AuthError as err:
             raise ConfigEntryAuthFailed("Sterownik odrzucił login lub hasło") from err
         except EsterownikError as err:
+            self._failures += 1
+            if self.data is not None and self._failures <= MAX_TOLERATED_FAILURES:
+                _LOGGER.warning(
+                    "Nieudany odczyt sterownika (%s z %s tolerowanych), "
+                    "zostawiam poprzednie wartości: %s",
+                    self._failures,
+                    MAX_TOLERATED_FAILURES,
+                    err,
+                )
+                return self.data
             raise UpdateFailed(f"Brak połączenia ze sterownikiem: {err}") from err
+        if self._failures:
+            _LOGGER.debug("Odczyt sterownika znów działa po %s błędach", self._failures)
+        self._failures = 0
+        return snapshot
+
+    async def _async_read_snapshot(self) -> Snapshot:
+        """Odczyt syncvalues.cgi z jednym ponowieniem przy zerwanym połączeniu."""
+        try:
+            return await self.client.async_get_snapshot()
+        except ConnectionFailed as err:
+            _LOGGER.debug("Odczyt przerwany (%s), ponawiam za %s s", err, RETRY_DELAY)
+        await asyncio.sleep(RETRY_DELAY)
+        return await self.client.async_get_snapshot()
 
     @property
     def access_level(self) -> int:
