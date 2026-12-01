@@ -69,5 +69,37 @@ async def test_card_file_is_bundled():
     text = card.read_text(encoding="utf-8")
     assert "esterownik/card_entities" in text
     assert "def('esterownik-pello-card', EsterownikPelloCard)" in text
+    assert "def('esterownik-ecoal-card', EsterownikEcoalCard)" in text
     # Rejestracja dopiero po starcie aplikacji HA (podmiana rejestru komponentów).
     assert "customElements.whenDefined('home-assistant')" in text
+
+
+async def test_card_entities_ecoal(hass, entry_ecoal, mock_ecoal, hass_ws_client):
+    from custom_components.esterownik.card import CARD_REGISTERS_ECOAL
+
+    await _setup(hass, entry_ecoal)
+    client = await hass_ws_client(hass)
+    await client.send_json(
+        {
+            "id": 1,
+            "type": "esterownik/card_entities",
+            "device_id": _device(hass, "112233445566").id,
+        }
+    )
+    msg = await client.receive_json()
+    assert msg["success"], msg
+    result = msg["result"]
+
+    assert result["model"] == "ecoal"
+    entities = result["entities"]
+    registry = er.async_get(hass)
+    uid = registry.async_get(entities["status"]).unique_id
+    assert uid == "112233445566_0_kot_status"
+    assert registry.async_get(entities["moc"]).unique_id.endswith("_stats_pwr")
+    assert registry.async_get(entities["t_podajnika"]).unique_id.endswith("_tpod_value")
+    # Elementów, których eCoal nie ma, nie ma też na mapie.
+    assert not {"plomien", "strumien", "rozpalenia"} & set(entities)
+    # Pompa dodatkowa jest kotłowa (pomp_ext_func = 3), więc bez cyrkulacji.
+    assert "cyrkulacja" not in entities
+    assert set(entities) == set(CARD_REGISTERS_ECOAL)
+    assert result["alarms"]

@@ -102,10 +102,22 @@ function ecDeviceMap(hass, deviceId) {
   }
   return ecDevCache[deviceId];
 }
-function ecFindDevice(hass) {
+function ecFindDevice(hass, model) {
   const ents = (hass && hass.entities) || {};
-  for (const id of Object.keys(ents)) { const e = ents[id]; if (e && e.platform === 'esterownik' && e.device_id) return e.device_id; }
-  return undefined;
+  const devs = (hass && hass.devices) || {};
+  let any;
+  for (const id of Object.keys(ents)) {
+    const e = ents[id];
+    if (!e || e.platform !== 'esterownik' || !e.device_id) continue;
+    const m = ((devs[e.device_id] && devs[e.device_id].model) || '').toLowerCase();
+    if (!model || m.includes(model)) return e.device_id;
+    if (!any) any = e.device_id;
+  }
+  return any;
+}
+// "Wyłączony" -> "WYLACZONY": klucz do kolorów statusu niezależny od wielkości liter i ogonków.
+function ecStateKey(st) {
+  return String(st || '').toUpperCase().replace(/Ł/g, 'L').normalize('NFD').replace(/[^A-Z]/g, '');
 }
 function ecMaxH(v) {
   if (v === undefined || v === null || v === '') return '';
@@ -119,13 +131,13 @@ const ecEsc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': 
 class EsterownikBase extends HTMLElement {
   _initConfig(config) {
     if (!config) throw new Error('Brak konfiguracji');
-    this._cfg = Object.assign({ motyw: 'auto', tylko_podglad: false, nazwa: 'Piec Pello' }, config);
+    this._cfg = Object.assign({ motyw: 'auto', tylko_podglad: false, nazwa: this.constructor.defaultName || 'Piec Pello' }, config);
     if (this._devFor !== this._cfg.device_id) { this._dev = null; this._devFor = null; }
     this._resolveEntities();
   }
   _resolveEntities() {
     const c = this._cfg;
-    const base = c.device_id ? Object.assign({}, (this._dev && this._dev.entities) || {}) : Object.assign({}, EC_DEFAULT_ENTITIES);
+    const base = c.device_id ? Object.assign({}, (this._dev && this._dev.entities) || {}) : Object.assign({}, this.constructor.defaultEntities || EC_DEFAULT_ENTITIES);
     this._e = Object.assign(base, c.encje || {});
     if (c.cyrkulacja) this._e.cyrkulacja = c.cyrkulacja;
   }
@@ -206,15 +218,16 @@ ha-card{display:block;position:relative;overflow:hidden;
   --ec-muted:var(--secondary-text-color,#555);
   --ec-line:var(--divider-color,#c8c8c8);
   --ec-red:#e0262b;--ec-blue:#2a9be0;--ec-boiler:#1f6fb8;--ec-door:#1d2a3a;--ec-chimney:#7a7a7a;
-  --ec-hopper:#e8e2d6;--ec-pellet:#b98b4f;--ec-on:#2ea44f;--ec-off:#d0312d;
+  --ec-hopper:#e8e2d6;--ec-pellet:#b98b4f;--ec-coal:#2b2b2b;--ec-on:#2ea44f;--ec-off:#d0312d;
   background:var(--ec-bg);color:var(--ec-fg);font-family:var(--ha-font-family-body,Roboto,system-ui,sans-serif)}
 ha-card.jasny{--ec-bg:#ffffff;--ec-fg:#1a1a1a;--ec-muted:#555555;--ec-line:#c8c8c8}
-ha-card.ciemny{--ec-bg:#1c1c1c;--ec-fg:#e8e8e8;--ec-muted:#a8a8a8;--ec-line:#4a4a4a;--ec-door:#0f151c;--ec-hopper:#3a3630;--ec-red:#e5484d;--ec-blue:#3aa0e6;--ec-boiler:#2563a6}
+ha-card.ciemny{--ec-bg:#1c1c1c;--ec-fg:#e8e8e8;--ec-muted:#a8a8a8;--ec-line:#4a4a4a;--ec-door:#0f151c;--ec-hopper:#3a3630;--ec-coal:#0b0b0b;--ec-red:#e5484d;--ec-blue:#3aa0e6;--ec-boiler:#2563a6}
 .hdr{display:flex;align-items:center;gap:10px;padding:14px 16px 0;flex-wrap:wrap}
 .name{font-size:17px;font-weight:500}
 .chip{padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;letter-spacing:.04em;background:var(--ec-line);color:var(--ec-fg)}
 .chip.GRZANIE{background:#fde3cf;color:#8a3a06}.chip.ROZPALANIE{background:#fdf0c4;color:#6b5200}
-.chip.WYGASZANIE,.chip.CZYSZCZENIE{background:#e6e6e6;color:#3d3d3d}
+.chip.PODTRZYMANIE{background:#fdf0c4;color:#6b5200}
+.chip.WYGASZANIE,.chip.CZYSZCZENIE,.chip.WYLACZONY{background:#e6e6e6;color:#3d3d3d}
 .ro{font-size:11px;color:var(--ec-muted);margin-left:auto}
 .alarm{display:none;margin:10px 16px 0;padding:8px 12px;border-radius:8px;border:1px solid #c0392b;background:#fdecea;color:#8e1b12;font-size:13px;cursor:pointer;width:calc(100% - 32px);text-align:left;font:inherit;box-sizing:border-box}
 .alarm.show{display:block}
@@ -283,14 +296,15 @@ function ecPump(x, y, dir) {
   return `<circle cx="${x}" cy="${y}" r="12" fill="var(--ec-bg)" stroke="var(--ec-fg)" stroke-width="2"/><path d="${tri}" fill="var(--ec-fg)"/>`;
 }
 
-const EC_SVG = (() => {
+function ecSvg(variant) {
   const fins = [];
   for (let i = 0; i < 8; i++) fins.push(`<rect x="${602 + i * 15}" y="408" width="11" height="96" rx="2" fill="url(#ecgrad)"/>`);
   const zig = (x0, y, n) => { let d = `M${x0} ${y}`; for (let i = 0; i < n; i++) d += ` l4 ${i % 2 ? 8 : -8}`; return d; };
   return `
 <svg viewBox="0 0 800 525" role="img" aria-label="Schemat kotłowni">
 <defs><linearGradient id="ecgrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e0262b"/><stop offset=".55" stop-color="#f6c9c9"/><stop offset=".8" stop-color="#bfe3f7"/><stop offset="1" stop-color="#7cc4f2"/></linearGradient>
-<clipPath id="echop"><rect x="172" y="332" width="60" height="96"/></clipPath></defs>
+<clipPath id="echop"><rect x="172" y="332" width="60" height="96"/></clipPath>
+<clipPath id="echop-e"><path d="M182 332H258V371L227 426H213L182 371Z"/></clipPath></defs>
 
 ${ecPipe('M440 330H470V225H790', 'red', 'main')}
 ${ecPipe('M790 240H490V500H440', 'blue', 'main')}
@@ -312,28 +326,7 @@ ${ecPipe('M730 48H775V104H752', 'red', 'circ')}
 </g>
 ${ecBox('t_zewn', 162, 150, 72)}
 
-${ecBox('kolejny_zasyp', 10, 280, 130)}
-${ecBox('poziom', 10, 310, 70)}
-${ecBox('strumien', 10, 360, 90)}
-${ecBox('rozpalenia', 10, 440, 70)}
-${ecBox('status', 10, 475, 130)}
-${ecBox('czas_do_oproznienia', 220, 280, 92)}
-
-<g class="tap" data-panel="zasobnik" tabindex="0" role="button" aria-label="Zasobnik pelletu">
-  <rect x="172" y="332" width="60" height="96" fill="var(--ec-hopper)"/>
-  <rect id="hop-lvl" x="172" y="380" width="60" height="48" fill="var(--ec-pellet)" clip-path="url(#echop)"/>
-  <rect class="hl" x="170" y="330" width="64" height="100" fill="none" stroke="var(--ec-boiler)" stroke-width="3"/>
-  <rect x="174" y="430" width="5" height="62" fill="var(--ec-boiler)"/><rect x="225" y="430" width="5" height="62" fill="var(--ec-boiler)"/>
-</g>
-<g transform="rotate(-38 268 372)"><rect x="232" y="364" width="76" height="16" rx="3" fill="var(--ec-boiler)"/><path d="${zig(238, 376, 16)}" fill="none" stroke="#fff" stroke-width="1.6"/></g>
-<path d="M300 338C330 350 330 420 318 450" fill="none" stroke="var(--ec-line)" stroke-width="9" stroke-linecap="round"/>
-${ecDot('podajnik', 262, 326)}
-${ecBox('t_podajnika', 238, 418, 62)}
-<rect x="282" y="450" width="58" height="18" rx="9" fill="var(--ec-boiler)"/><path d="${zig(290, 463, 11)}" fill="none" stroke="#fff" stroke-width="1.6"/>
-<g transform="translate(318 496)"><circle r="15" fill="var(--ec-boiler)"/>
-  <g class="fan"><circle r="2.2" fill="#fff"/><path d="M0-2C-1-7 .5-11 3-11c1.6 0 2 1.8.6 3.2zM2 0c5-1 9 .5 9 3 0 1.6-1.8 2-3.2.6zM0 2c1 5-.5 9-3 9-1.6 0-2-1.8-.6-3.2zM-2 0c-5 1-9-.5-9-3 0-1.6 1.8-2 3.2-.6z" fill="#fff"/></g></g>
-${ecBox('moc_dmuchawy', 232, 484, 60)}
-<circle id="d-dmuchawa" cx="222" cy="496" r="4" fill="var(--ec-off)"/>
+${variant === 'ecoal' ? ecLeftEcoal(zig) : ecLeftPello(zig)}
 
 <polygon points="364,202 416,202 390,180" fill="var(--ec-chimney)"/>
 <rect x="378" y="202" width="24" height="90" fill="var(--ec-chimney)"/>
@@ -347,7 +340,7 @@ ${ecBox('t_spalin', 352, 230, 76)}
   <rect x="352" y="388" width="76" height="62" fill="var(--ec-door)"/>
   <rect x="352" y="456" width="76" height="50" fill="var(--ec-door)"/>
   <g class="flame"><path d="M390 400c6 8 14 13 14 25a14 14 0 0 1-28 0c0-5 2.4-9 5.6-12 .5 4.5 2.7 7 5.8 8-1-5.5 0-13 2.6-21z" fill="#f07a2a"/><path d="M390 422c3 4 6 6.5 6 11a6 6 0 0 1-12 0c0-2.4 1.2-4.2 2.7-5.4.3 1.8 1.2 2.7 2.4 3-.6-3 0-6 .9-8.6z" fill="#ffd36b"/></g>
-  <g class="box"><rect x="362" y="470" width="56" height="22" rx="3"/><text id="v-plomien" x="390" y="485">—</text></g>
+  <g class="box"><rect x="362" y="470" width="56" height="22" rx="3"/><text id="v-${variant === 'ecoal' ? 'moc' : 'plomien'}" x="390" y="485">—</text></g>
 </g>
 ${ecBox('t_kotla', 450, 340, 76)}
 ${ecBox('t_powrotu', 452, 466, 76)}
@@ -382,11 +375,66 @@ ${ecDot('pompa_co', 582, 338)}
 </g>
 ${ecSetBox('zad_wewn', 'pokoj', 690, 380, 92)}
 </svg>`;
-})();
+}
+
+// Lewa część schematu Pello: zasobnik, pochylony ślimak, rynna i palnik.
+function ecLeftPello(zig) {
+  return `${ecBox('kolejny_zasyp', 10, 280, 130)}
+${ecBox('poziom', 10, 310, 70)}
+${ecBox('strumien', 10, 360, 90)}
+${ecBox('rozpalenia', 10, 440, 70)}
+${ecBox('status', 10, 475, 130)}
+${ecBox('czas_do_oproznienia', 220, 280, 92)}
+
+<g class="tap" data-panel="zasobnik" tabindex="0" role="button" aria-label="Zasobnik pelletu">
+  <rect x="172" y="332" width="60" height="96" fill="var(--ec-hopper)"/>
+  <rect id="hop-lvl" x="172" y="380" width="60" height="48" fill="var(--ec-pellet)" clip-path="url(#echop)"/>
+  <rect class="hl" x="170" y="330" width="64" height="100" fill="none" stroke="var(--ec-boiler)" stroke-width="3"/>
+  <rect x="174" y="430" width="5" height="62" fill="var(--ec-boiler)"/><rect x="225" y="430" width="5" height="62" fill="var(--ec-boiler)"/>
+</g>
+<g transform="rotate(-38 268 372)"><rect x="232" y="364" width="76" height="16" rx="3" fill="var(--ec-boiler)"/><path d="${zig(238, 376, 16)}" fill="none" stroke="#fff" stroke-width="1.6"/></g>
+<path d="M300 338C330 350 330 420 318 450" fill="none" stroke="var(--ec-line)" stroke-width="9" stroke-linecap="round"/>
+${ecDot('podajnik', 262, 326)}
+${ecBox('t_podajnika', 238, 418, 62)}
+<rect x="282" y="450" width="58" height="18" rx="9" fill="var(--ec-boiler)"/><path d="${zig(290, 463, 11)}" fill="none" stroke="#fff" stroke-width="1.6"/>
+<g transform="translate(318 496)"><circle r="15" fill="var(--ec-boiler)"/>
+  <g class="fan"><circle r="2.2" fill="#fff"/><path d="M0-2C-1-7 .5-11 3-11c1.6 0 2 1.8.6 3.2zM2 0c5-1 9 .5 9 3 0 1.6-1.8 2-3.2.6zM0 2c1 5-.5 9-3 9-1.6 0-2-1.8-.6-3.2zM-2 0c-5 1-9-.5-9-3 0-1.6 1.8-2 3.2-.6z" fill="#fff"/></g></g>
+${ecBox('moc_dmuchawy', 232, 484, 60)}
+<circle id="d-dmuchawa" cx="222" cy="496" r="4" fill="var(--ec-off)"/>
+`;
+}
+
+// Lewa część schematu eCoal: stożkowy zasobnik nad poziomym ślimakiem retorty.
+function ecLeftEcoal(zig) {
+  return `
+${ecBox('kolejny_zasyp', 10, 290, 150)}
+${ecBox('poziom', 10, 320, 70)}
+${ecBox('czas_do_oproznienia', 60, 440, 92)}
+${ecBox('t_podajnika', 60, 470, 70)}
+
+<g class="tap" data-panel="zasobnik" tabindex="0" role="button" aria-label="Zasobnik paliwa">
+  <path d="M180 330H260V372L228 428H212L180 372Z" fill="var(--ec-hopper)"/>
+  <rect id="hop-lvl" x="180" y="380" width="80" height="48" fill="var(--ec-coal)" clip-path="url(#echop-e)"/>
+  <path class="hl" d="M180 330H260V372L228 428H212L180 372Z" fill="none" stroke="var(--ec-boiler)" stroke-width="3" stroke-linejoin="round"/>
+</g>
+<rect x="212" y="428" width="16" height="22" fill="var(--ec-line)"/>
+${ecDot('podajnik', 176, 446, 'end')}
+<rect x="182" y="448" width="158" height="22" rx="11" fill="var(--ec-boiler)"/>
+<rect x="196" y="451" width="140" height="16" fill="var(--ec-bg)"/>
+<path d="${zig(200, 465, 33)}" fill="none" stroke="var(--ec-fg)" stroke-width="1.8"/>
+<g transform="translate(318 498)"><circle r="16" fill="var(--ec-boiler)"/><circle r="12" fill="var(--ec-bg)"/>
+  <g class="fan"><circle r="2.2" fill="var(--ec-fg)"/><path d="M0-2C-1-7 .5-11 3-11c1.6 0 2 1.8.6 3.2zM2 0c5-1 9 .5 9 3 0 1.6-1.8 2-3.2.6zM0 2c1 5-.5 9-3 9-1.6 0-2-1.8-.6-3.2zM-2 0c-5 1-9-.5-9-3 0-1.6 1.8-2 3.2-.6z" fill="var(--ec-fg)"/></g></g>
+${ecBox('moc_dmuchawy', 220, 486, 70)}
+<circle id="d-dmuchawa" cx="296" cy="484" r="4" fill="var(--ec-off)"/>
+`;
+}
+
+const EC_SVG = ecSvg('pello');
+const EC_SVG_ECOAL = ecSvg('ecoal');
 
 class EsterownikPelloCard extends EsterownikBase {
-  static getStubConfig(hass) { const d = ecFindDevice(hass); return d ? { device_id: d } : { tylko_podglad: false }; }
-  static async getConfigElement() { await ecEnsureForm(); return document.createElement('esterownik-pello-card-editor'); }
+  static getStubConfig(hass) { const d = ecFindDevice(hass, this.model); return d ? { device_id: d } : { tylko_podglad: false }; }
+  static async getConfigElement() { await ecEnsureForm(); const ed = document.createElement('esterownik-pello-card-editor'); ed.defaults = this.defaultEntities; ed.defaultName = this.defaultName; ed.model = this.model; return ed; }
   setConfig(config) {
     this._initConfig(config);
     this._built = false;
@@ -426,7 +474,7 @@ class EsterownikPelloCard extends EsterownikBase {
 <ha-card class="${this._themeClass()}" style="${ecMaxH(this._cfg.max_wysokosc)}">
   <div class="hdr"><span class="name">${ecEsc(this._cfg.nazwa)}</span><span class="chip" id="chip">—</span>${ro}</div>
   <button class="alarm" id="alarm"></button>
-  ${EC_SVG}
+  ${this.constructor.svg || EC_SVG}
   <div class="dlg-wrap" id="wrap"><div class="dlg" id="dlg" role="dialog" aria-modal="true"></div></div>
 </ha-card>`;
     const root = this.shadowRoot;
@@ -458,7 +506,7 @@ class EsterownikPelloCard extends EsterownikBase {
   _update() {
     if (!this._built || !this._hass) return;
     const boxes = ['tryb_pracy', 'zima_lato', 't_zewn', 'kolejny_zasyp', 'poziom', 'strumien', 'rozpalenia', 'status', 'czas_do_oproznienia',
-      't_podajnika', 'moc_dmuchawy', 't_spalin', 'plomien', 't_kotla', 't_powrotu', 'tryb_cwu', 't_cwu', 'poz_zaworu', 't_za_zaworem', 't_wewn'];
+      't_podajnika', 'moc_dmuchawy', 't_spalin', 'plomien', 'moc', 't_kotla', 't_powrotu', 'tryb_cwu', 't_cwu', 'poz_zaworu', 't_za_zaworem', 't_wewn'];
     for (const k of boxes) this._set('v-' + k, this._fmt(k));
     this._set('v-zad_kotla', 'zad. ' + this._fmt('zad_kotla'));
     this._set('v-zad_wewn', 'zad. ' + this._fmt('zad_wewn'));
@@ -470,7 +518,12 @@ class EsterownikPelloCard extends EsterownikBase {
 
     const p = this._num('poziom');
     const lvl = this.shadowRoot.getElementById('hop-lvl');
-    if (lvl) { const h = isNaN(p) ? 0 : Math.max(0, Math.min(100, p)) * 0.96; lvl.setAttribute('y', String(428 - h)); lvl.setAttribute('height', String(h)); }
+    if (lvl) {
+      // Dno i wysokość zasobnika zależą od schematu (Pello: 332–428, eCoal: 332–426).
+      const bottom = this.constructor.model === 'ecoal' ? 426 : 428;
+      const h = isNaN(p) ? 0 : Math.max(0, Math.min(100, p)) * (bottom - 332) / 100;
+      lvl.setAttribute('y', String(bottom - h)); lvl.setAttribute('height', String(h));
+    }
 
     const co = this._on('pompa_co'), cwu = this._on('pompa_cwu'), circ = this._on('cyrkulacja');
     this._dot('podajnik', this._on('podajnik'));
@@ -481,7 +534,9 @@ class EsterownikPelloCard extends EsterownikBase {
     const dd = this.shadowRoot.getElementById('d-dmuchawa'); if (dd) dd.setAttribute('fill', dm ? 'var(--ec-on)' : 'var(--ec-off)');
 
     const st = this._ok('status') ? this._st('status').state : '';
-    const burn = (st === 'GRZANIE' || st === 'ROZPALANIE') || (this._num('plomien') > 0);
+    const stKey = ecStateKey(st);
+    const burn = stKey === 'GRZANIE' || stKey === 'ROZPALANIE' || this._num('plomien') > 0
+      || (stKey === 'PODTRZYMANIE' && dm);
     const cl = this._svg.classList;
     cl.toggle('on-co', co); cl.toggle('on-cwu', cwu); cl.toggle('on-main', co || cwu);
     cl.toggle('on-circ', circ); cl.toggle('has-circ', !!this._e.cyrkulacja);
@@ -489,7 +544,7 @@ class EsterownikPelloCard extends EsterownikBase {
 
     const chip = this.shadowRoot.getElementById('chip');
     chip.textContent = st || '—';
-    chip.className = 'chip ' + st;
+    chip.className = 'chip ' + stKey;
     const al = this._alarms();
     const ab = this.shadowRoot.getElementById('alarm');
     ab.classList.toggle('show', al.length > 0);
@@ -639,8 +694,8 @@ ha-card.ciemny{--ec-bg:#1c1c1c;--ec-fg:#e8e8e8;--ec-muted:#a8a8a8;--ec-line:#4a4
 .ov.show{display:flex}.ov .in{width:min(860px,100%);max-height:100%;overflow:auto;border-radius:16px}
 `;
 class EsterownikPelloMiniCard extends EsterownikBase {
-  static getStubConfig(hass) { const d = ecFindDevice(hass); return d ? { device_id: d } : {}; }
-  static async getConfigElement() { await ecEnsureForm(); const ed = document.createElement('esterownik-pello-card-editor'); ed.mini = true; return ed; }
+  static getStubConfig(hass) { const d = ecFindDevice(hass, this.model); return d ? { device_id: d } : {}; }
+  static async getConfigElement() { await ecEnsureForm(); const ed = document.createElement('esterownik-pello-card-editor'); ed.mini = true; ed.defaults = this.defaultEntities; ed.defaultName = this.defaultName; ed.model = this.model; return ed; }
   setConfig(config) { this._initConfig(config); this._built = false; if (this._hass) { this._build(); this._update(); } }
   set hass(h) { this._hass = h; if (!this._cfg) return; this._ensureDevice(); if (!this._built) this._build(); this._update(); if (this._big) this._big.hass = h; }
   getCardSize() { return 2; }
@@ -652,7 +707,7 @@ class EsterownikPelloMiniCard extends EsterownikBase {
   <span class="ic" id="ic"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c3.4 4.6 7 7.4 7 12a7 7 0 0 1-14 0c0-2.4 1.2-4.4 2.8-6 .2 2.4 1.4 3.8 3 4.2C10.4 9.4 10.8 5.6 12 2z" fill="#f07a2a"/></svg><span class="ad" id="ad"></span></span>
   <span class="mid"><span class="t1"><span class="n">${ecEsc(this._cfg.nazwa)}</span><span class="s" id="st">—</span><span style="font-size:12px;color:var(--ec-muted)" id="moc"></span></span>
   <span class="t2"><span>Kocioł <b id="tk">—</b></span><span>CWU <b id="tc">—</b></span><span>Pokój <b id="tw">—</b></span></span></span>
-  <span class="pel"><span>Pellet <b id="pp" style="color:var(--ec-fg)">—</b></span><span class="bar"><i id="pb" style="width:0"></i></span><span id="pt">—</span></span>
+  <span class="pel"><span>${this.constructor.fuelLabel || 'Pellet'} <b id="pp" style="color:var(--ec-fg)">—</b></span><span class="bar"><i id="pb" style="width:0"></i></span><span id="pt">—</span></span>
 </button><div class="ov" id="ov"><div class="in" id="in"></div></div></ha-card>`;
     this.shadowRoot.getElementById('row').addEventListener('click', () => this._openBig());
     this.shadowRoot.getElementById('ov').addEventListener('click', (e) => { if (e.target.id === 'ov') this._closeBig(); });
@@ -660,7 +715,7 @@ class EsterownikPelloMiniCard extends EsterownikBase {
   }
   _openBig() {
     if (!this._big) {
-      this._big = document.createElement('esterownik-pello-card');
+      this._big = document.createElement(this.constructor.bigTag || 'esterownik-pello-card');
       this._big.setConfig(this._cfg);
       this.shadowRoot.getElementById('in').appendChild(this._big);
     }
@@ -673,11 +728,12 @@ class EsterownikPelloMiniCard extends EsterownikBase {
     const r = this.shadowRoot; const set = (id, t) => { const e = r.getElementById(id); if (e.textContent !== t) e.textContent = t; };
     const st = this._ok('status') ? this._st('status').state : '—';
     set('st', st);
+    r.getElementById('st').style.color = ['WYLACZONY', 'STOP'].includes(ecStateKey(st)) ? 'var(--ec-muted)' : '';
     set('moc', this._num('moc') > 0 ? '· ' + this._fmt('moc') : '');
     set('tk', this._fmt('t_kotla')); set('tc', this._fmt('t_cwu')); set('tw', this._fmt('t_wewn'));
     set('pp', this._fmt('poziom')); set('pt', this._fmt('czas_do_oproznienia'));
     const p = this._num('poziom'); r.getElementById('pb').style.width = (isNaN(p) ? 0 : p) + '%';
-    r.getElementById('ic').classList.toggle('burn', st === 'GRZANIE' || st === 'ROZPALANIE');
+    r.getElementById('ic').classList.toggle('burn', ['GRZANIE', 'ROZPALANIE'].includes(ecStateKey(st)));
     r.getElementById('ad').classList.toggle('show', this._alarms().length > 0);
   }
 }
@@ -737,6 +793,12 @@ const EC_SCHEMA = [
 const EC_SCHEMA_MINI = EC_SCHEMA.map((sec, i) => (i === 0
   ? Object.assign({}, sec, { title: 'Ogólne (mała karta statusu)', schema: sec.schema.filter((f) => f.name !== 'max_wysokosc') })
   : sec));
+// Pola, których dany sterownik nie ma (eCoal nie podaje płomienia, strumienia ani rozpaleń).
+const EC_HIDDEN = { ecoal: ['plomien', 'strumien', 'rozpalenia'] };
+function ecSchemaFor(model, mini) {
+  const hide = EC_HIDDEN[model] || [];
+  return (mini ? EC_SCHEMA_MINI : EC_SCHEMA).map((sec) => Object.assign({}, sec, { schema: sec.schema.filter((f) => !hide.includes(f.name)) }));
+}
 const EC_GENERAL_KEYS = ['device_id', 'nazwa', 'motyw', 'tylko_podglad', 'max_wysokosc', 'alarm_prefix'];
 
 async function ecEnsureForm() {
@@ -754,7 +816,7 @@ class EsterownikPelloCardEditor extends HTMLElement {
   set hass(h) { const first = !this._hass; this._hass = h; if (first) this._loadDevice(); if (this._form) this._form.hass = h; else this._render(); }
   _base() {
     if (this._cfg && this._cfg.device_id) return Object.assign({}, (this._dev && this._devFor === this._cfg.device_id && this._dev.entities) || {});
-    return Object.assign({}, EC_DEFAULT_ENTITIES);
+    return Object.assign({}, this.defaults || EC_DEFAULT_ENTITIES);
   }
   _loadDevice() {
     const id = this._cfg && this._cfg.device_id;
@@ -769,7 +831,7 @@ class EsterownikPelloCardEditor extends HTMLElement {
     const c = this._cfg || {};
     const e = Object.assign(this._base(), c.encje || {});
     if (c.cyrkulacja) e.cyrkulacja = c.cyrkulacja;
-    const d = { device_id: c.device_id || undefined, nazwa: c.nazwa || 'Piec Pello', motyw: c.motyw || 'auto', tylko_podglad: !!c.tylko_podglad, max_wysokosc: c.max_wysokosc || '', alarm_prefix: c.alarm_prefix || EC_ALARM_PREFIX };
+    const d = { device_id: c.device_id || undefined, nazwa: c.nazwa || this.defaultName || 'Piec Pello', motyw: c.motyw || 'auto', tylko_podglad: !!c.tylko_podglad, max_wysokosc: c.max_wysokosc || '', alarm_prefix: c.alarm_prefix || EC_ALARM_PREFIX };
     for (const k of Object.keys(EC_DEFAULT_ENTITIES)) if (e[k]) d[k] = e[k];
     return d;
   }
@@ -786,7 +848,7 @@ class EsterownikPelloCardEditor extends HTMLElement {
       this.appendChild(this._form);
     }
     this._form.hass = this._hass;
-    this._form.schema = this.mini ? EC_SCHEMA_MINI : EC_SCHEMA;
+    this._form.schema = ecSchemaFor(this.model, this.mini);
     this._form.data = this._data();
   }
   _changed(v) {
@@ -823,16 +885,42 @@ class EsterownikPelloCardEditor extends HTMLElement {
     this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: cfg }, bubbles: true, composed: true }));
   }
 }
+// eCoal: ten sam mechanizm i okna, inny schemat (stożkowy zasobnik, poziomy ślimak).
+// Encje zawsze z urządzenia (device_id) lub z encje:, bez domyślnych nazw.
+class EsterownikEcoalCard extends EsterownikPelloCard {}
+EsterownikEcoalCard.model = 'ecoal';
+EsterownikEcoalCard.svg = EC_SVG_ECOAL;
+EsterownikEcoalCard.defaultName = 'Kocioł eCoal';
+EsterownikEcoalCard.defaultEntities = {};
+
+class EsterownikEcoalMiniCard extends EsterownikPelloMiniCard {}
+EsterownikEcoalMiniCard.model = 'ecoal';
+EsterownikEcoalMiniCard.bigTag = 'esterownik-ecoal-card';
+EsterownikEcoalMiniCard.defaultName = 'Kocioł eCoal';
+EsterownikEcoalMiniCard.defaultEntities = {};
+EsterownikEcoalMiniCard.fuelLabel = 'Paliwo';
+
+EsterownikPelloCard.model = 'pello';
+EsterownikPelloMiniCard.model = 'pello';
+
 function ecDefineAll() {
   const def = (tag, cls) => { if (!customElements.get(tag)) customElements.define(tag, cls); };
   def('esterownik-pello-card-editor', EsterownikPelloCardEditor);
   def('esterownik-pello-card', EsterownikPelloCard);
   def('esterownik-pello-mini-card', EsterownikPelloMiniCard);
+  def('esterownik-ecoal-card', EsterownikEcoalCard);
+  def('esterownik-ecoal-mini-card', EsterownikEcoalMiniCard);
   window.customCards = window.customCards || [];
   if (!window.customCards.find((c) => c.type === 'esterownik-pello-card')) {
     window.customCards.push(
       { type: 'esterownik-pello-card', name: 'Esterownik — Pello (schemat)', description: 'Schemat kotłowni Pello 3.5 z podglądem i sterowaniem', preview: false },
       { type: 'esterownik-pello-mini-card', name: 'Esterownik — Pello (status)', description: 'Kompaktowy status pieca Pello', preview: false },
+    );
+  }
+  if (!window.customCards.find((c) => c.type === 'esterownik-ecoal-card')) {
+    window.customCards.push(
+      { type: 'esterownik-ecoal-card', name: 'Esterownik — eCoal (schemat)', description: 'Schemat kotłowni eCoal z podglądem i sterowaniem', preview: false },
+      { type: 'esterownik-ecoal-mini-card', name: 'Esterownik — eCoal (status)', description: 'Kompaktowy status kotła eCoal', preview: false },
     );
   }
   console.info(`%c ESTEROWNIK-CARD %c ${EC_VERSION} `, 'background:#1f6fb8;color:#fff', 'background:#e0262b;color:#fff');

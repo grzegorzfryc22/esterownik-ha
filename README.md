@@ -78,7 +78,7 @@ encje:                    # opcjonalnie: własne encje zamiast tych z pieca
   t_wewn: sensor.temperatura_salon
 ```
 
-> Karta jest na razie dla **Pello**. Widok dla eCoal jest w planach.
+> Dla sterownika **eCoal** są osobne karty: `esterownik-ecoal-card` (schemat ze stożkowym zasobnikiem i poziomym podajnikiem) oraz `esterownik-ecoal-mini-card`. Konfiguracja jest taka sama, wystarczy wybrać urządzenie. Jeśli pompa dodatkowa jest ustawiona jako cyrkulacyjna, pojawia się na schemacie sama.
 
 ## 🧠 Jak to działa
 
