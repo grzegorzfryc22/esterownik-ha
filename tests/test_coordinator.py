@@ -31,7 +31,8 @@ def _values(aioclient_mock, *, fail: bool):
     aioclient_mock.mock_calls.clear()
     aioclient_mock._mocks = [m for m in aioclient_mock._mocks if str(m._url) != VALUES]
     if fail:
-        aioclient_mock.get(VALUES, exc=aiohttp.ClientPayloadError("Response payload is not completed"))
+        error = aiohttp.ClientPayloadError("Response payload is not completed")
+        aioclient_mock.get(VALUES, exc=error)
     else:
         aioclient_mock.get(VALUES, text=fixture("pello", "syncvalues.txt"))
 
