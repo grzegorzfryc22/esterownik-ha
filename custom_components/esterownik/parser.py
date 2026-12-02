@@ -7,7 +7,7 @@ from urllib.parse import unquote
 from xml.etree import ElementTree
 from xml.etree.ElementTree import Element
 
-from .errors import ParseError, WriteError
+from .errors import MissingMacError, ParseError, WriteError
 from .models import ControllerInfo, DeviceValues, Dictionary, RegisterDef, Snapshot
 
 # syncvalues.cgi zwraca dane logowania wszystkich poziomów dostępu (Base64 "login:hasło").
@@ -46,24 +46,30 @@ def _texts(node: Element | None) -> dict[str, str]:
 _MAC_ATTRIBUTES = ("mac", "eth_mac", "wifi_mac")
 
 
+def normalize_mac(value: str) -> str | None:
+    """Adres MAC bez separatorów i małymi literami albo None, gdy niepoprawny."""
+    mac = re.sub(r"[^0-9a-f]", "", value.lower())
+    return mac if _MAC.match(mac) else None
+
+
 def _find_mac(hardware: Element) -> str | None:
-    """Pierwszy poprawny adres MAC, bez separatorów i małymi literami."""
+    """Pierwszy poprawny adres MAC z atrybutów info.cgi."""
     for attribute in _MAC_ATTRIBUTES:
-        mac = re.sub(r"[^0-9a-f]", "", hardware.get(attribute, "").lower())
-        if _MAC.match(mac):
+        mac = normalize_mac(hardware.get(attribute, ""))
+        if mac:
             return mac
     return None
 
 
-def parse_info(text: str) -> ControllerInfo:
+def parse_info(text: str, fallback_mac: str | None = None) -> ControllerInfo:
     """Parsuje info.cgi."""
     root = _xml(text)
     hardware = root if root.tag == "hardware" else root.find("hardware")
     if hardware is None:
         raise ParseError("Brak węzła hardware w info.cgi")
-    mac = _find_mac(hardware)
+    mac = _find_mac(hardware) or fallback_mac
     if mac is None:
-        raise ParseError(
+        raise MissingMacError(
             "info.cgi nie zawiera poprawnego adresu MAC "
             f"(atrybuty: {', '.join(sorted(hardware.attrib))})"
         )

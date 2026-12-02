@@ -19,3 +19,7 @@ class ParseError(EsterownikError):
 
 class WriteError(EsterownikError):
     """Sterownik nie przyjął zapisu."""
+
+
+class MissingMacError(ParseError):
+    """info.cgi nie podaje adresu MAC (np. eCoal_B)."""

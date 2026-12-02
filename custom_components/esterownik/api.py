@@ -7,11 +7,12 @@ import re
 import aiohttp
 from yarl import URL
 
-from .const import PATH_DICTIONARY, PATH_INFO, PATH_VALUES, PATH_WRITE, REQUEST_TIMEOUT
-from .errors import AuthError, ConnectionFailed, ParseError, WriteError
+from .const import MAIN_VID, PATH_DICTIONARY, PATH_INFO, PATH_VALUES, PATH_WRITE, REQUEST_TIMEOUT
+from .errors import AuthError, ConnectionFailed, MissingMacError, ParseError, WriteError
 from .models import ControllerInfo, Dictionary, Snapshot
 from .parser import (
     REGISTER_ID,
+    normalize_mac,
     parse_dictionary,
     parse_info,
     parse_snapshot,
@@ -80,7 +81,17 @@ class EsterownikClient:
         return b"".join(chunks).decode("utf-8", errors="replace")
 
     async def async_get_info(self) -> ControllerInfo:
-        return parse_info(await self._get(PATH_INFO))
+        text = await self._get(PATH_INFO)
+        try:
+            return parse_info(text)
+        except MissingMacError as err:
+            missing = err
+        # eCoal_B (1.1.36.15) nie podaje MAC w info.cgi, ale ma eth_mac w syncvalues.cgi.
+        snapshot = await self.async_get_snapshot()
+        mac = normalize_mac(snapshot.value(MAIN_VID, "eth_mac") or "")
+        if mac is None:
+            raise MissingMacError(f"{missing}; brak też eth_mac w syncvalues.cgi") from missing
+        return parse_info(text, fallback_mac=mac)
 
     async def async_get_dictionary(self) -> Dictionary:
         return parse_dictionary(await self._get(PATH_DICTIONARY))

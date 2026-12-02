@@ -5,7 +5,7 @@ from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.esterownik.const import DOMAIN
 
-from .conftest import HOST
+from .conftest import HOST, fixture
 
 USER = {"host": HOST, "username": "root", "password": "secret"}
 
@@ -77,3 +77,30 @@ async def test_cannot_connect_logs_reason(hass, aioclient_mock, caplog):
     result = await hass.config_entries.flow.async_configure(result["flow_id"], USER)
     assert result["errors"] == {"base": "cannot_connect"}
     assert f"Nie udało się połączyć ze sterownikiem {HOST}: info.cgi: HTTP 404" in caplog.text
+
+
+async def test_ecoal_b_mac_from_syncvalues(hass, aioclient_mock):
+    """eCoal_B nie podaje MAC w info.cgi; integracja bierze eth_mac z syncvalues.cgi."""
+    info = fixture("ecoal", "info.xml").replace('mac="112233445566" ', "")
+    assert "mac=" not in info
+    aioclient_mock.get(f"http://{HOST}/info.cgi", text=info)
+    aioclient_mock.get(f"http://{HOST}/syncvalues.cgi", text=fixture("ecoal", "syncvalues.txt"))
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "112233445566"
+
+
+async def test_no_mac_anywhere(hass, aioclient_mock, caplog):
+    info = fixture("ecoal", "info.xml").replace('mac="112233445566" ', "")
+    values = fixture("ecoal", "syncvalues.txt").replace("eth_mac:112233445566;", "")
+    aioclient_mock.get(f"http://{HOST}/info.cgi", text=info)
+    aioclient_mock.get(f"http://{HOST}/syncvalues.cgi", text=values)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER)
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert "brak też eth_mac w syncvalues.cgi" in caplog.text
