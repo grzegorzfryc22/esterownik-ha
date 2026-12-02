@@ -40,9 +40,9 @@ sterownika w Twojej sieci. Nie potrzebuje chmury, konta w aplikacji ani internet
 | 🚨 **Alarmy** | każdy alarm sterownika jako osobna encja + przycisk „Potwierdzenie alarmów” |
 | ⚙️ **Wyjścia i wejścia** | pompy, podajnik, dmuchawa, zawór, termostaty |
 | 📊 **Wykresy** | statystyki długoterminowe dla pomiarów — gotowe do kart historii i wykresów |
-| 🖼️ **Karta schematu** | wbudowana karta kotłowni z podglądem i sterowaniem (Pello) — [zobacz](#️-karta-schematu-kotłowni-pello) |
+| 🖼️ **Karta schematu** | wbudowana karta kotłowni z podglądem i sterowaniem (Pello i eCoal) — [zobacz](#️-karta-schematu-kotłowni) |
 
-## 🖼️ Karta schematu kotłowni (Pello)
+## 🖼️ Karta schematu kotłowni
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/grzegorzfryc22/esterownik-ha/main/docs/karta-pello.png" alt="Karta schematu kotłowni Pello" width="820">
@@ -78,7 +78,18 @@ encje:                    # opcjonalnie: własne encje zamiast tych z pieca
   t_wewn: sensor.temperatura_salon
 ```
 
-> Dla sterownika **eCoal** są osobne karty: `esterownik-ecoal-card` (schemat ze stożkowym zasobnikiem i poziomym podajnikiem) oraz `esterownik-ecoal-mini-card`. Konfiguracja jest taka sama, wystarczy wybrać urządzenie. Jeśli pompa dodatkowa jest ustawiona jako cyrkulacyjna, pojawia się na schemacie sama.
+### eCoal
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/grzegorzfryc22/esterownik-ha/main/docs/karta-ecoal.png" alt="Karta schematu kotłowni eCoal" width="820">
+</p>
+
+Dla sterownika **eCoal** (także eCoal_B) są osobne karty: **Esterownik — eCoal (schemat)**
+(`esterownik-ecoal-card`, stożkowy zasobnik nad poziomym podajnikiem) i **Esterownik — eCoal
+(status)** (`esterownik-ecoal-mini-card`). Działają tak samo jak karty Pello: wybierz kocioł
+w edytorze, a encje dobiorą się same. eCoal nie podaje płomienia, strumienia paliwa ani liczby
+rozpaleń, więc tych pól nie ma, a na kotle widać jego moc. Jeśli pompa dodatkowa jest ustawiona
+w sterowniku jako cyrkulacyjna, pojawia się na schemacie sama.
 
 ## 🧠 Jak to działa
 
@@ -210,9 +221,10 @@ boiler controllers by ELEKTRO-SYSTEM: **Pello** (pellet boilers) and **eCoal** (
   calibration, installer parameters and manual outputs are never writable.
 - Manual mode stops the burner and is disabled by default.
 - Action `esterownik.add_fuel` registers a refill (kg).
-- Bundled Lovelace card `custom:esterownik-pello-card` (Pello): a boiler-room schematic with live
-  values, history on click and confirmed setpoint changes. Pick the device in the card editor;
-  entities are mapped automatically, even after renaming.
+- Bundled Lovelace cards `custom:esterownik-pello-card` (Pello) and `custom:esterownik-ecoal-card`
+  (eCoal), plus small status cards: a boiler-room schematic with live values, history on click and
+  confirmed setpoint changes. Pick the device in the card editor; entities are mapped automatically,
+  even after renaming.
 - Tested with Pello v3.5 and eCoal v4.0. Install from HACS, then add **eSterownik**
   in *Settings → Devices & services* with the controller IP and web login.
 

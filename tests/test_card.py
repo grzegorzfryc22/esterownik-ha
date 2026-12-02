@@ -103,3 +103,25 @@ async def test_card_entities_ecoal(hass, entry_ecoal, mock_ecoal, hass_ws_client
     assert "cyrkulacja" not in entities
     assert set(entities) == set(CARD_REGISTERS_ECOAL)
     assert result["alarms"]
+
+
+def test_card_model_family():
+    from custom_components.esterownik.card import card_model
+
+    assert card_model("eCoal") == "ecoal"
+    assert card_model("eCoal_B") == "ecoal"
+    assert card_model("Pello") == "pello"
+    assert card_model(None) == ""
+
+
+def test_card_version_matches_manifest():
+    import json
+    import re
+    from pathlib import Path
+
+    import custom_components.esterownik as integration
+
+    root = Path(integration.__file__).parent
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    card = (root / "www" / "esterownik-card.js").read_text(encoding="utf-8")
+    assert re.search(r"const EC_VERSION = '([^']+)'", card).group(1) == manifest["version"]

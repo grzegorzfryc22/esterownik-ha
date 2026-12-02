@@ -3,7 +3,7 @@
  * Nieoficjalny projekt, niezwiązany z producentem sterowników.
  * Wariant: Pello 3.5
  */
-const EC_VERSION = '0.2.1';
+const EC_VERSION = '0.3.0';
 
 const EC_DEFAULT_ENTITIES = {
   status: 'sensor.pello_status_pracy',

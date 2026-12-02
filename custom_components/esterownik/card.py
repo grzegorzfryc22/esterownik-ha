@@ -84,6 +84,15 @@ CIRCULATION_FUNC = "2"
 WS_CARD_ENTITIES = f"{DOMAIN}/card_entities"
 
 
+def card_model(hardware_type: str | None) -> str:
+    """Rodzina sterownika dla karty, np. 'eCoal_B' -> 'ecoal', 'Pello' -> 'pello'."""
+    value = (hardware_type or "").lower()
+    for model in CARD_REGISTERS_BY_MODEL:
+        if value.startswith(model):
+            return model
+    return value
+
+
 async def async_register_card(hass: HomeAssistant, version: str) -> None:
     """Serwuje plik karty i dodaje go do frontendu (raz na uruchomienie HA)."""
     websocket_api.async_register_command(hass, ws_card_entities)
@@ -136,7 +145,7 @@ def ws_card_entities(
     }
     prefix = f"{coordinator.info.mac}_{MAIN_VID}_"
 
-    model = (coordinator.info.hardware_type or "").lower()
+    model = card_model(coordinator.info.hardware_type)
     registers = CARD_REGISTERS_BY_MODEL.get(model, CARD_REGISTERS)
     entities = {
         key: by_unique_id[prefix + tid]
