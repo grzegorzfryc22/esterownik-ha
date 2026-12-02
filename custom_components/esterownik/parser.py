@@ -42,15 +42,31 @@ def _texts(node: Element | None) -> dict[str, str]:
     return {lang: value.strip() for lang, value in node.attrib.items() if len(lang) == 2}
 
 
+# Pello i eCoal podają „mac”, eCoal_B (1.1.36.15) tylko „eth_mac”.
+_MAC_ATTRIBUTES = ("mac", "eth_mac", "wifi_mac")
+
+
+def _find_mac(hardware: Element) -> str | None:
+    """Pierwszy poprawny adres MAC, bez separatorów i małymi literami."""
+    for attribute in _MAC_ATTRIBUTES:
+        mac = re.sub(r"[^0-9a-f]", "", hardware.get(attribute, "").lower())
+        if _MAC.match(mac):
+            return mac
+    return None
+
+
 def parse_info(text: str) -> ControllerInfo:
     """Parsuje info.cgi."""
     root = _xml(text)
     hardware = root if root.tag == "hardware" else root.find("hardware")
     if hardware is None:
         raise ParseError("Brak węzła hardware w info.cgi")
-    mac = hardware.get("mac", "").lower().replace(":", "")
-    if not _MAC.match(mac):
-        raise ParseError("info.cgi nie zawiera poprawnego adresu MAC")
+    mac = _find_mac(hardware)
+    if mac is None:
+        raise ParseError(
+            "info.cgi nie zawiera poprawnego adresu MAC "
+            f"(atrybuty: {', '.join(sorted(hardware.attrib))})"
+        )
     return ControllerInfo(
         hardware_type=hardware.get("type", ""),
         hardware_version=hardware.get("hardwareversion", ""),

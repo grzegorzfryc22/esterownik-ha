@@ -63,3 +63,19 @@ def test_normalize_host():
     assert normalize_host(" http://10.0.0.5/ ") == "10.0.0.5"
     assert normalize_host("HTTPS://10.0.0.5/syncvalues.cgi") == "10.0.0.5"
     assert normalize_host("http://pello.local:8080/") == "pello.local:8080"
+
+
+def test_info_mac_formats():
+    """eCoal_B podaje tylko eth_mac; separatory i wielkość liter są pomijane."""
+    from custom_components.esterownik.errors import ParseError
+    from custom_components.esterownik.parser import parse_info
+
+    def info(attrs: str) -> str:
+        return f'<cmd status="ok"><hardware type="eCoal" {attrs}/></cmd>'
+
+    assert parse_info(info('eth_mac="8083D8AABBCC"')).mac == "8083d8aabbcc"
+    assert parse_info(info('mac="" eth_mac="80:83:D8:AA:BB:CC"')).mac == "8083d8aabbcc"
+    assert parse_info(info('mac="80-83-D8-AA-BB-CC"')).mac == "8083d8aabbcc"
+    assert parse_info(info('mac="112233445566" eth_mac="8083D8AABBCC"')).mac == "112233445566"
+    with pytest.raises(ParseError, match="atrybuty: sn, type"):
+        parse_info(info('sn="123"'))
