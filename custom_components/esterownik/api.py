@@ -61,7 +61,9 @@ class EsterownikClient:
                         raise ParseError(f"{path}: odpowiedź jest zbyt duża")
                     chunks.append(chunk)
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise ConnectionFailed(f"{path}: {err}") from err
+            # Niektóre wyjątki (np. TimeoutError) nie mają opisu, więc podajemy też typ.
+            detail = f"{type(err).__name__}: {err}" if str(err) else type(err).__name__
+            raise ConnectionFailed(f"{path}: {detail}") from err
         return b"".join(chunks).decode("utf-8", errors="replace")
 
     async def async_get_info(self) -> ControllerInfo:
