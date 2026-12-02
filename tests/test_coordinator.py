@@ -72,3 +72,17 @@ async def test_retry_once_then_tolerate(hass, entry, mock_pello):
     _values(mock_pello, fail=True)
     await _refresh(hass, entry)
     assert _state(hass) == "STOP"
+
+
+async def test_timeout_message_names_error(hass, entry, mock_pello):
+    """Przekroczenie czasu nie ma opisu, więc w komunikacie musi być typ błędu."""
+    await _setup(hass, entry)
+    mock_pello._mocks = [m for m in mock_pello._mocks if str(m._url) != VALUES]
+    mock_pello.get(VALUES, exc=TimeoutError())
+    client = entry.runtime_data.client
+    try:
+        await client.async_get_snapshot()
+    except Exception as err:  # noqa: BLE001
+        assert str(err) == "syncvalues.cgi: TimeoutError"
+    else:
+        raise AssertionError("brak wyjątku")
