@@ -54,3 +54,12 @@ def test_write_result():
         parse_write_result(
             '<cmd status="ok"><device><reg tid="a" status="out_of_range"/></device></cmd>', "a"
         )
+
+
+def test_normalize_host():
+    from custom_components.esterownik.api import normalize_host
+
+    assert normalize_host("10.0.0.5") == "10.0.0.5"
+    assert normalize_host(" http://10.0.0.5/ ") == "10.0.0.5"
+    assert normalize_host("HTTPS://10.0.0.5/syncvalues.cgi") == "10.0.0.5"
+    assert normalize_host("http://pello.local:8080/") == "pello.local:8080"

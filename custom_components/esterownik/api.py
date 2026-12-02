@@ -21,6 +21,16 @@ from .parser import (
 # Słownik rejestrów ma ok. 300 kB; limit chroni przed nieoczekiwanie dużą odpowiedzią.
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 _VALUE = re.compile(r"^-?\d+(\.\d+)?$")
+_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+
+
+def normalize_host(value: str) -> str:
+    """Adres sterownika bez schematu i ścieżki, np. 'http://10.0.0.5/' -> '10.0.0.5'.
+
+    Użytkownicy często wklejają adres skopiowany z przeglądarki.
+    """
+    host = _SCHEME.sub("", value.strip())
+    return host.split("/", 1)[0].strip()
 
 
 class EsterownikClient:
@@ -30,7 +40,10 @@ class EsterownikClient:
         self, session: aiohttp.ClientSession, host: str, username: str, password: str
     ) -> None:
         try:
-            self._base = URL.build(scheme="http", host=host.strip())
+            parsed = URL(f"http://{normalize_host(host)}")
+            if not parsed.host:
+                raise ValueError(host)
+            self._base = URL.build(scheme="http", host=parsed.host, port=parsed.explicit_port)
         except ValueError as err:
             raise ConnectionFailed("Niepoprawny adres sterownika") from err
         self._session = session
