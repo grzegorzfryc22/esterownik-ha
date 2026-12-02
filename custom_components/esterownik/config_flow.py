@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 
@@ -16,7 +17,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .api import EsterownikClient
+from .api import EsterownikClient, normalize_host
 from .const import (
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_USERNAME,
@@ -26,6 +27,8 @@ from .const import (
 )
 from .errors import AuthError, EsterownikError
 from .models import ControllerInfo
+
+_LOGGER = logging.getLogger(__name__)
 
 PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
@@ -56,8 +59,11 @@ async def _errors(
     try:
         return await _validate(hass, data), {}
     except AuthError:
+        _LOGGER.warning("Sterownik %s odrzucił login lub hasło", data[CONF_HOST])
         return None, {"base": "invalid_auth"}
-    except EsterownikError:
+    except EsterownikError as err:
+        # Ten sam komunikat w formularzu kryje kilka przyczyn; w logu zostaje prawdziwa.
+        _LOGGER.warning("Nie udało się połączyć ze sterownikiem %s: %s", data[CONF_HOST], err)
         return None, {"base": "cannot_connect"}
 
 
@@ -69,7 +75,7 @@ class EsterownikConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            user_input[CONF_HOST] = user_input[CONF_HOST].strip()
+            user_input[CONF_HOST] = normalize_host(user_input[CONF_HOST])
             info, errors = await _errors(self.hass, user_input)
             if info is not None:
                 await self.async_set_unique_id(info.mac)
@@ -92,7 +98,7 @@ class EsterownikConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            data = {**entry.data, **user_input, CONF_HOST: user_input[CONF_HOST].strip()}
+            data = {**entry.data, **user_input, CONF_HOST: normalize_host(user_input[CONF_HOST])}
             info, errors = await _errors(self.hass, data)
             if info is not None:
                 await self.async_set_unique_id(info.mac)

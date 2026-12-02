@@ -55,3 +55,25 @@ async def test_options(hass, entry, mock_pello):
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert entry.runtime_data.update_interval.total_seconds() == 60
+
+
+async def test_host_pasted_from_browser(hass, mock_pello):
+    """Adres skopiowany z przeglądarki (ze schematem i ukośnikiem) też działa."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**USER, "host": f" http://{HOST}/ "}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["host"] == HOST
+
+
+async def test_cannot_connect_logs_reason(hass, aioclient_mock, caplog):
+    aioclient_mock.get(f"http://{HOST}/info.cgi", status=404)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], USER)
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert f"Nie udało się połączyć ze sterownikiem {HOST}: info.cgi: HTTP 404" in caplog.text
