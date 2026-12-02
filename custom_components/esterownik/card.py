@@ -62,7 +62,35 @@ CARD_REGISTERS: dict[str, str] = {
     "wewn_niska": "ob1_pok_lo",
 }
 
+# eCoal: te same elementy co Pello, bez płomienia, strumienia i rozpaleń.
+CARD_REGISTERS_ECOAL: dict[str, str] = {
+    key: tid
+    for key, tid in CARD_REGISTERS.items()
+    if key not in ("plomien", "strumien", "rozpalenia")
+} | {
+    "status": "kot_status",
+    "moc": "stats_pwr",
+    "t_podajnika": "tpod_value",
+}
+
+CARD_REGISTERS_BY_MODEL: dict[str, dict[str, str]] = {
+    "pello": CARD_REGISTERS,
+    "ecoal": CARD_REGISTERS_ECOAL,
+}
+
+# Pompa dodatkowa ustawiona jako cyrkulacyjna (pomp_ext_func = 2) trafia na schemat.
+CIRCULATION_FUNC = "2"
+
 WS_CARD_ENTITIES = f"{DOMAIN}/card_entities"
+
+
+def card_model(hardware_type: str | None) -> str:
+    """Rodzina sterownika dla karty, np. 'eCoal_B' -> 'ecoal', 'Pello' -> 'pello'."""
+    value = (hardware_type or "").lower()
+    for model in CARD_REGISTERS_BY_MODEL:
+        if value.startswith(model):
+            return model
+    return value
 
 
 async def async_register_card(hass: HomeAssistant, version: str) -> None:
@@ -117,11 +145,18 @@ def ws_card_entities(
     }
     prefix = f"{coordinator.info.mac}_{MAIN_VID}_"
 
+    model = card_model(coordinator.info.hardware_type)
+    registers = CARD_REGISTERS_BY_MODEL.get(model, CARD_REGISTERS)
     entities = {
         key: by_unique_id[prefix + tid]
-        for key, tid in CARD_REGISTERS.items()
+        for key, tid in registers.items()
         if prefix + tid in by_unique_id
     }
+    if (
+        str(coordinator.value("pomp_ext_func")) == CIRCULATION_FUNC
+        and prefix + "out_miesz" in by_unique_id
+    ):
+        entities["cyrkulacja"] = by_unique_id[prefix + "out_miesz"]
     alarms = sorted(
         by_unique_id[f"{coordinator.info.mac}_{spec.vid}_{spec.tid}"]
         for spec in coordinator.specs
@@ -131,7 +166,7 @@ def ws_card_entities(
     connection.send_result(
         msg["id"],
         {
-            "model": (coordinator.info.hardware_type or "").lower(),
+            "model": model,
             "entities": entities,
             "alarms": alarms,
         },
